@@ -1,6 +1,6 @@
 """One authoritative in-memory directory. Run as one threaded WSGI worker."""
 
-import schema
+import schema, room32
 import os, time, secrets, hashlib, hmac, json, threading, collections
 from pathlib import Path
 
@@ -70,7 +70,9 @@ def check(d, play):
 def drop(t):
     if t in sessions:
         r = sessions.pop(t)
+        room32.leave(r, r["members"][t])
         r["members"].pop(t)
+        r["version"] = r.get("version", 0) + 1
         if not r["members"]:
             rooms.pop(r["id"])
 
@@ -82,7 +84,14 @@ def view(r):
         mode=r["mode"],
         private=bool(r["secret"]),
         count=len(r["members"]),
-        level=r["data"]["name"],
+        level=(
+            ("Co-op " + str(r["stage"]) + "/15")
+            if r["mode"] == "coop"
+            else r["data"]["name"]
+        ),
+        api=r["api"],
+        pvp=r["pvp"],
+        stage=r.get("stage", 1),
     )
 
 
@@ -99,22 +108,41 @@ def throttle(ip, event, count, now):
     limit[k] = n + 1, until
 
 
+last_clean = 0
+
+
 def handle(a, ip):
+    global last_clean
     now = time.monotonic()
     op = a["op"]
+    # Slow password derivation should not stall simulation traffic for other rooms.
+    password_hash = None
+    if op in ("create", "join"):
+        with lock:
+            throttle(ip, op, 20, now)
+            password = a.get("pw", "")
+            need(type(password) == str and len(password) <= 64)
+            candidate = rooms.get(a.get("id")) if op == "join" else None
+            salt = candidate["salt"] if candidate else secrets.token_bytes(16)
+        if (op == "create" and password) or (candidate and candidate["secret"]):
+            password_hash = digest(salt, password)
     with lock:
-        for t, r in list(sessions.items()):
-            if now - r["members"][t]["at"] > TTL:
-                drop(t)
+        if now - last_clean >= 2:
+            last_clean = now
+            for t, r in list(sessions.items()):
+                if now - r["members"][t]["at"] > TTL:
+                    drop(t)
         if len(limit) > 1024:
             for k in list(limit):
                 if limit[k][1] < now:
                     limit.pop(k)
-        throttle(ip, "all", 2000, now)
+        throttle(ip, "all", 3200, now)
+        api = 32 if a.get("api") == 32 else 0
         if op == "list":
-            return dict(rooms=[view(r) for r in rooms.values()])
+            return dict(
+                rooms=[view(r) for r in rooms.values() if r["api"] == api], api=32
+            )
         if op in ("create", "join"):
-            throttle(ip, op, 20, now)
             nick = word(a["nick"], 16)
             c = a["color"]
             need(type(c) == list and len(c) == 3)
@@ -126,10 +154,12 @@ def handle(a, ip):
             if op == "create":
                 need(len(rooms) < 100, "full")
                 mode = a["mode"]
-                need(mode in ("race", "edit"))
+                need(mode in ("race", "edit") or (api and mode == "coop"))
                 need(not pw or len(pw.strip()) >= 4, "password")
-                check(a["data"], mode == "race")
-                salt = secrets.token_bytes(16)
+                if mode == "coop":
+                    a["data"] = {"name": "Co-op"}
+                else:
+                    check(a["data"], mode == "race")
                 rid = secrets.token_hex(6)
                 r = dict(
                     id=rid,
@@ -138,16 +168,21 @@ def handle(a, ip):
                     data=a["data"],
                     rev=0,
                     salt=salt,
-                    secret=digest(salt, pw) if pw else None,
+                    secret=password_hash,
                     members={},
+                    api=api,
+                    pvp=bool(api and mode != "edit" and a.get("pvp") == True),
                 )
+                if api:
+                    room32.start(r)
                 rooms[rid] = r
             else:
                 r = rooms.get(a["id"])
-                need(r, "gone")
+                need(r and r["api"] == api, "gone")
                 if r["secret"]:
                     need(
-                        hmac.compare_digest(r["secret"], digest(r["salt"], pw)),
+                        password_hash is not None
+                        and hmac.compare_digest(r["secret"], password_hash),
                         "password",
                     )
             need(len(r["members"]) < MAX, "full")
@@ -160,10 +195,26 @@ def handle(a, ip):
             )
             t = secrets.token_urlsafe(28)
             sessions[t] = r
+            r["version"] = r.get("version", 0) + 1
+            r["uid"] = r.get("uid", 0) + 1
             r["members"][t] = dict(
-                nick=nick, color=c, at=now, state=None, start=None, ms=None
+                id=r["uid"],
+                joined=r.get("seq", 0),
+                nick=nick,
+                color=c,
+                at=now,
+                state=None,
+                start=None,
+                ms=None,
             )
-            return dict(room=view(r), token=t, rev=r["rev"], data=r["data"])
+            return dict(
+                room=view(r),
+                token=t,
+                rev=r["rev"],
+                data=r["data"],
+                uid=r["uid"],
+                stamp=r.get("seq", 0),
+            )
         t = a["token"]
         need(t in sessions, "gone")
         r = sessions[t]
@@ -180,13 +231,15 @@ def handle(a, ip):
             + [(-1, 1), (-47, 15), (-9, 9), (0, 1), (0, 1), (0, 1), (0, 35)],
         ):
             num(i, lo, hi)
+        if r["api"] and r["mode"] != "edit" and a.get("stage") != r["stage"]:
+            return dict(stage=r["stage"], rev=0, elapsed=0, players=[])
         p["at"] = now
         p["state"] = v
         if p["start"] == None:
             p["start"] = now
         if v[7] and p["ms"] == None:
-            p["ms"] = int((now - p["start"]) * 1000)
-        out = {}
+            p["ms"] = int((now - (p["start"] or now)) * 1000)
+        out = room32.sync(r, p, a, now) if r["api"] and r["mode"] != "edit" else {}
         if r["mode"] == "edit":
             if a["rev"] != r["rev"]:
                 out["data"] = r["data"]
@@ -196,9 +249,19 @@ def handle(a, ip):
                 r["rev"] += 1
                 out["ok"] = True
         out["rev"] = r["rev"]
-        out["elapsed"] = int((now - p["start"]) * 1000)
+        out["elapsed"] = int((now - (p["start"] or now)) * 1000)
+        if r["api"] and a.get("compact") == 1:
+            if a.get("version") != r["version"]:
+                out["roster"] = [
+                    [m["id"], m["nick"], m["color"]] for m in r["members"].values()
+                ]
+            out["version"] = r["version"]
+            out["frames"] = [
+                [m["id"], m["state"], m["ms"]] for m in r["members"].values()
+            ]
+            return out
         out["players"] = [
-            {k: m[k] for k in ("nick", "color", "state", "ms")}
+            {k: m[k] for k in ("nick", "color", "state", "ms", "id")}
             for m in r["members"].values()
         ]
         return out
@@ -212,7 +275,7 @@ def app(env, start):
     status = "200 OK"
     try:
         if env["PATH_INFO"] == "/health":
-            result = {"service": "shadowgate-31"}
+            result = {"service": "shadowgate-32"}
         else:
             need(env["PATH_INFO"] == "/v1" and env["REQUEST_METHOD"] == "POST")
             need(env.get("CONTENT_TYPE") == "application/json")
