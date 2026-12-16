@@ -137,10 +137,10 @@ def handle(a, ip):
                 if limit[k][1] < now:
                     limit.pop(k)
         throttle(ip, "all", 3200, now)
-        api = 32 if a.get("api") == 32 else 0
+        api = a.get("api") if a.get("api") in (32, 33) else 0
         if op == "list":
             return dict(
-                rooms=[view(r) for r in rooms.values() if r["api"] == api], api=32
+                rooms=[view(r) for r in rooms.values() if r["api"] == api], api=33
             )
         if op in ("create", "join"):
             nick = word(a["nick"], 16)
@@ -178,7 +178,7 @@ def handle(a, ip):
                 rooms[rid] = r
             else:
                 r = rooms.get(a["id"])
-                need(r and r["api"] == api, "gone")
+                need(r and r["api"] == api and not r.get("lost"), "gone")
                 if r["secret"]:
                     need(
                         password_hash is not None
@@ -237,7 +237,7 @@ def handle(a, ip):
         p["state"] = v
         if p["start"] == None:
             p["start"] = now
-        if v[7] and p["ms"] == None:
+        if v[7] and not p.get("out") and p["ms"] == None:
             p["ms"] = int((now - (p["start"] or now)) * 1000)
         out = room32.sync(r, p, a, now) if r["api"] and r["mode"] != "edit" else {}
         if r["mode"] == "edit":
@@ -275,7 +275,7 @@ def app(env, start):
     status = "200 OK"
     try:
         if env["PATH_INFO"] == "/health":
-            result = {"service": "shadowgate-32"}
+            result = {"service": "shadowgate-33"}
         else:
             need(env["PATH_INFO"] == "/v1" and env["REQUEST_METHOD"] == "POST")
             need(env.get("CONTENT_TYPE") == "application/json")

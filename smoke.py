@@ -8,7 +8,7 @@ if not root.startswith("https://"):
 
 
 def post(**data):
-    data["api"] = 32
+    data["api"] = 33
     req = urllib.request.Request(
         root + "/v1",
         data=json.dumps(data).encode(),

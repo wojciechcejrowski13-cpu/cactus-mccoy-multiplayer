@@ -1,18 +1,18 @@
-# Shadowgate Online 3.2
+# Shadowgate Online 3.3
 
-Usługa obsługuje wspólną listę pokoi, przesyłanie map, pozycje i wyniki wyścigu oraz równoczesną edycję. Zawiera wyłącznie kod serwera i definicje typów. Aby grać przez internet, właściciel wdraża tę paczkę raz. Pozostali gracze potrzebują tylko gry 3.2 i tego samego adresu HTTPS.
+Usługa obsługuje wspólną listę pokoi, przesyłanie map, pozycje i wyniki wyścigu oraz równoczesną edycję. Zawiera wyłącznie kod serwera i definicje typów. Aby grać przez internet, właściciel wdraża tę paczkę raz. Pozostali gracze potrzebują tylko gry 3.3 i tego samego adresu HTTPS.
 
 ## Aktualizacja istniejącej usługi
 
-Rozpakuj ZIP i umieść wszystkie osiem plików w katalogu głównym tego samego repozytorium na gałęzi main. Zastąp poprzednie wersje i zatwierdź zmiany. Sprawdź, czy obok server.py znajduje się room32.py. Zaczekaj na Live dla nowego commitu. W /health powinno pojawić się shadowgate-32. Adres gry pozostaje bez zmian. Starsze klienty mają osobną listę pokoi. Aktualizacja zamyka trwające sesje.
+Rozpakuj ZIP i umieść wszystkie osiem plików w katalogu głównym tego samego repozytorium na gałęzi main. Zastąp poprzednie wersje i zatwierdź zmiany. Sprawdź, czy obok server.py znajduje się room32.py. Zaczekaj na Live dla nowego commitu. W /health powinno pojawić się shadowgate-33. Adres gry pozostaje bez zmian. Starsze klienty mają osobną listę pokoi. Aktualizacja zamyka trwające sesje.
 
-Wersja 3.2 dodaje opcjonalne PvP i kampanię Co-op. Serwer przekazuje zmiany świata, trafienia i dane o ruchu. Część symulacji nadal wykonują klienci. Pokoje nie zapewniają zabezpieczeń turniejowych ani trwałego zapisu kampanii.
+Wersja 3.3 dodaje synchronizację sekretów, kodów, podrzuceń i statystyk. Nazwa modułu room32.py pozostaje bez zmian. Serwer przekazuje zmiany świata, trafienia i dane o ruchu. Część symulacji nadal wykonują klienci. Pokoje nie zapewniają zabezpieczeń turniejowych ani trwałego zapisu kampanii.
 
 ## Pierwsze wdrożenie na Render
 
 1. Rozpakuj ZIP. Umieść jego zawartość w głównym katalogu nowego repozytorium na GitHub. Pliki Dockerfile, room32.py, server.py, schema.py, types.json i render.yaml muszą leżeć obok siebie. Nie wysyłaj tam gry ani zapisów.
 2. Wejdź na https://dashboard.render.com/ i połącz repozytorium przez New → Blueprint. Potwierdź wybraną usługę i sprawdź plan. Plik render.yaml wskazuje plan free. Jeśli nie jest dostępny na Twoim koncie, przed wyborem innego sprawdź opłaty. Alternatywnie wybierz New → Web Service, to repozytorium i środowisko Docker. Liczba instancji ma wynosić 1. Ścieżka kontroli stanu to /health.
-3. Po wdrożeniu otwórz adres usługi z końcówką /health. Powinien pojawić się JSON z nazwą shadowgate-32. Gdy uśpiona usługa się uruchamia, poczekaj na ten wynik.
+3. Po wdrożeniu otwórz adres usługi z końcówką /health. Powinien pojawić się JSON z nazwą shadowgate-33. Gdy uśpiona usługa się uruchamia, poczekaj na ten wynik.
 4. Skopiuj adres HTTPS bez /health. W grze wybierz Graj → Multiplayer. Wklej adres w górne pole i kliknij Połącz. Ten sam adres podaj pozostałym graczom. Nie wpisuj adresu panelu administracyjnego, adresu repozytorium ani klucza API.
 5. Opcjonalnie wykonaj z komputera z Pythonem 3 polecenie python smoke.py https://ADRES-USLUGI. Test tworzy tymczasowy pokój z losowym hasłem, sprawdza jego widoczność, wejście drugiego klienta i przesłanie edycji, następnie opuszcza pokój. Nie wymaga instalacji gry.
 
@@ -24,7 +24,7 @@ Dokumentacja hostingu
 
 ## Inny hosting
 
-Uruchom Dockerfile w usłudze kontenerowej z publicznym HTTPS. Serwer odczytuje PORT, domyślnie 8080. Przekazuj do niego POST /v1 i GET /health. Na własnym VPS z reverse proxy możesz zbudować obraz poleceniem docker build -t shadowgate32 . i uruchomić docker run -d --restart unless-stopped -p 127.0.0.1:8080:8080 shadowgate32. Skieruj publiczną domenę z TLS na port 8080 tego hosta przez reverse proxy. Nie wystawiaj portu HTTP bez TLS. Ustaw TRUST_PROXY=1 tylko za proxy, które ustawia lub dopisuje rzeczywisty adres klienta na końcu X-Forwarded-For. W przeciwnym razie pozostaw domyślne 0.
+Uruchom Dockerfile w usłudze kontenerowej z publicznym HTTPS. Serwer odczytuje PORT, domyślnie 8080. Przekazuj do niego POST /v1 i GET /health. Na własnym VPS z reverse proxy możesz zbudować obraz poleceniem docker build -t shadowgate33 . i uruchomić docker run -d --restart unless-stopped -p 127.0.0.1:8080:8080 shadowgate33. Skieruj publiczną domenę z TLS na port 8080 tego hosta przez reverse proxy. Nie wystawiaj portu HTTP bez TLS. Ustaw TRUST_PROXY=1 tylko za proxy, które ustawia lub dopisuje rzeczywisty adres klienta na końcu X-Forwarded-For. W przeciwnym razie pozostaw domyślne 0.
 
 ## Zasady działania
 

@@ -52,6 +52,10 @@ def start(r):
     r.update(
         stage=r.get("stage", 0) + 1,
         seq=0,
+        defeated=set(),
+        expiry={},
+        lost=False,
+        arenaTime=None,
         world={},
         events=deque(maxlen=256),
         owners={},
@@ -60,6 +64,12 @@ def start(r):
     for p in r["members"].values():
         p.update(
             joined=0,
+            out=False,
+            hits={},
+            deaths=0,
+            mobs=0,
+            kills=0,
+            assists=0,
             state=None,
             ms=None,
             start=None,
@@ -121,11 +131,17 @@ def validate(data):
             "r": 3,
             "l": 2,
             "c": 3,
+            "u": 2,
+            "j": 9,
+            "k": 2,
+            "v": 3,
         }.get(k)
         check(size == len(row))
         check(all(type(x) == int and -100000 <= x <= 100000 for x in row[1:]))
         if k not in ("a", "f", "g", "q", "r", "z", "h"):
             check(0 <= row[1] < 2048)
+        if k == "j":
+            check(abs(row[7]) <= 24 and 0 <= row[8] <= 2000)
         if k == "z":
             check(row[6] in (1, 5, 10))
         if k == "m":
@@ -167,13 +183,46 @@ def sync(r, p, a, now):
     check(type(stamp) == type(serial) == int and 0 <= stamp <= r["seq"] and serial >= 0)
     changes = a.get("changes", [])
     validate(changes)
-    if serial > p.get("serial", 0):
+    modern = r["api"] == 33
+    if modern:
+        ping = a.get("ping", 0)
+        check(type(ping) == int and 0 <= ping <= 99999)
+        p["ping"] = ping
+        if a.get("arena") and r["arenaTime"] is None:
+            r["arenaTime"] = now
+        for key, deadline in list(r["expiry"].items()):
+            if deadline > now:
+                break
+            del r["expiry"][key]
+            put(r, key, [])
+    if serial > p.get("serial", 0) and not p.get("out"):
         p["serial"] = serial
         who = p["id"]
         for row in changes:
             k, i, *v = row
             key = k + str(i)
-            if k == "a":
+            if k in ("j", "k", "v", "u") and not modern:
+                continue
+            if k == "j":
+                emit(r, who, row)
+            elif k == "k":
+                if i not in r["defeated"]:
+                    r["defeated"].add(i)
+                    p["mobs"] = p.get("mobs", 0) + 1
+            elif k == "v":
+                p["deaths"] = p.get("deaths", 0) + 1
+                hits = p.pop("hits", {})
+                if r["pvp"] and v[0] and hits:
+                    last = max(hits, key=hits.get)
+                    for m in r["members"].values():
+                        if now - hits.get(m["id"], now - 12) <= 10:
+                            stat = "kills" if last == m["id"] else "assists"
+                            m[stat] = m.get(stat, 0) + 1
+                if r["mode"] == "coop" and p["deaths"] >= 5:
+                    p["out"] = True
+                    leave(r, p)
+                    break
+            elif k == "a":
                 w, x, y, d, aim, low, reach = v
                 if abs(x - p["state"][0]) > 720 or abs(y - p["state"][1]) > 720:
                     continue
@@ -194,6 +243,7 @@ def sync(r, p, a, now):
                     not attack
                     or not q
                     or q is p
+                    or q.get("out")
                     or q["ms"] != None
                     or not q["state"]
                     or now < q.get("inv", 0)
@@ -210,6 +260,7 @@ def sync(r, p, a, now):
                     continue
                 seen.add(target)
                 q["inv"] = now + 0.88
+                q.setdefault("hits", {})[who] = now
                 q["hurt"] = q.get("hurt", 0) + DAMAGE[w] * 2
             elif k == "m":
                 owner = r["owners"].get(key)
@@ -238,7 +289,10 @@ def sync(r, p, a, now):
                     put(r, key, v + [who])
             elif k in ("g", "z"):
                 if len(r["world"]) < 5000:
-                    put(r, k + str(who) + "_" + str(i), v)
+                    token = k + str(who) + "_" + str(i)
+                    put(r, token, v)
+                    if modern and k == "z":
+                        r["expiry"][token] = now + 12
             elif k in ("r", "q"):
                 old = ("g" if k == "r" else "z") + str(i) + "_" + str(v[0])
                 if old in r["world"] and r["world"][old]:
@@ -247,15 +301,38 @@ def sync(r, p, a, now):
                         for buddy in r["members"].values():
                             if buddy is p or r["mode"] == "coop":
                                 buddy["gold"] = buddy.get("gold", 0) + reward
+                    r["expiry"].pop(old, None)
                     put(r, old, [])
             elif len(r["world"]) < 5000 or key in r["world"]:
                 if k == "i" and r["world"].get(key, [0])[-1]:
                     continue
                 put(r, key, v)
+    extras = {}
+    if modern:
+        if all(m.get("out") for m in r["members"].values()):
+            r["lost"] = True
+        extras = dict(
+            lost=r["lost"],
+            stats=[
+                [
+                    m["id"],
+                    m.get("ping", 0),
+                    m.get("mobs", 0),
+                    m.get("kills", 0),
+                    m.get("deaths", 0),
+                    m.get("assists", 0),
+                    int(m.get("out", False)),
+                ]
+                for m in r["members"].values()
+            ],
+        )
+        if r["arenaTime"] is not None:
+            extras["arenaTick"] = int((now - r["arenaTime"]) * 60)
     if (
-        r["mode"] == "coop"
+        not r.get("lost")
+        and r["mode"] == "coop"
         and r["stage"] < 15
-        and all(q["ms"] != None for q in r["members"].values())
+        and all(q["ms"] != None or q.get("out") for q in r["members"].values())
     ):
         start(r)
         return dict(stage=r["stage"])
@@ -273,6 +350,7 @@ def sync(r, p, a, now):
         stage=r["stage"],
         stamp=r["seq"],
         world=world,
+        **extras,
         hurt=p.get("hurt", 0),
         gold=p.get("gold", 0),
         events=[
